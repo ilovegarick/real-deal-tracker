@@ -61,11 +61,13 @@ export async function checkRequest(text, previous, credentials, request = fetch,
     const data = await providerJson(request, endpoint, 'SerpApi');
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.error ||
         (data.search_metadata?.status && data.search_metadata.status !== 'Success') ||
-        (data.organic_results !== undefined && !Array.isArray(data.organic_results))) {
+        (!Array.isArray(data.organic_results) &&
+          !(data.organic_results === undefined && typeof data.search_information?.organic_results_state === 'string' &&
+            data.search_information.organic_results_state.startsWith('Fully empty')))) {
       throw new Error('SerpApi could not complete the seller search.');
     }
     for (const result of data.organic_results ?? []) {
-      const url = typeof result.link === 'string' ? URL.parse(result.link) : null;
+      const url = typeof result?.link === 'string' ? URL.parse(result.link) : null;
       if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
           !retailers.has(url.hostname)) continue;
       if (!String(result.title).toUpperCase().includes(watch.model)) continue;
@@ -78,30 +80,37 @@ export async function checkRequest(text, previous, credentials, request = fetch,
     }
   }
   await search(`"${watch.model}" ${watch.brand} buy`);
-  if (!candidates.size) {
-    log('No supported candidates in general search; trying a retailer-targeted search.');
-    const sites = [...retailers.keys()].map((host) => `site:${host}`).join(' OR ');
-    await search(`"${watch.model}" ${watch.brand} (${sites})`);
-  }
-
   const offers = [];
+  const checked = new Set();
   let providerError;
-  for (const [host, links] of candidates) {
-    const seller = retailers.get(host);
-    for (const link of links) {
-      const url = new URL(link);
-      try {
-        const price = host === 'www.homedepot.com'
-          ? await homeDepotPrice({ ...watch, url }, credentials.searchKey, request)
-          : await retailerPrice(request, url, watch);
-        offers.push({ seller, price, url: link });
-        log(`${seller} · ${money(price)} verified`);
-      } catch (error) {
-        if (error instanceof HomeDepotProviderError) providerError ??= error;
-        log(`${seller} · price or availability could not be verified`);
+  async function verifyCandidates() {
+    for (const [host, links] of candidates) {
+      const seller = retailers.get(host);
+      for (const link of links) {
+        if (checked.has(link)) continue;
+        checked.add(link);
+        const url = new URL(link);
+        try {
+          const price = host === 'www.homedepot.com'
+            ? await homeDepotPrice({ ...watch, url }, credentials.searchKey, request)
+            : await retailerPrice(request, url, watch);
+          offers.push({ seller, price, url: link });
+          log(`${seller} · ${money(price)} verified`);
+        } catch (error) {
+          if (error instanceof HomeDepotProviderError) providerError ??= error;
+          log(`${seller} · price or availability could not be verified`);
+        }
       }
     }
   }
+  await verifyCandidates();
+  if (!offers.length && !providerError) {
+    log('No verified offers in general search; trying a retailer-targeted search.');
+    const sites = [...retailers.keys()].map((host) => `site:${host}`).join(' OR ');
+    await search(`"${watch.model}" ${watch.brand} (${sites})`);
+    await verifyCandidates();
+  }
+
   const skipped = [...retailers].filter(([host]) => !candidates.has(host)).map(([, seller]) => seller);
   if (skipped.length) log(`No matching search result · ${skipped.join(', ')}`);
   const key = JSON.stringify([watch.brand.toLowerCase(), watch.model, watch.target, watch.inclusive]);

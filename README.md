@@ -17,7 +17,7 @@ The tracker searches for product pages and verifies the exact model, brand, and 
 - `RESEND_API_KEY` from the [Resend free plan](https://resend.com/pricing).
 - `ALERT_EMAIL` set to the email address you used to sign up for Resend. Its default sender is for sending to your own account.
 
-Run **Actions → Price watch → Run workflow** once to verify seller coverage. Each check uses one seller-search API call, plus one retailer-targeted fallback search if the first search returns no supported candidates. Each Home Depot candidate adds one product API call (at most three per check), for a maximum of five API calls per check or 310 in a 31-day month at twice daily. Other uses of the account and manual runs also consume quota. Use the providers' free plans without enabling paid overages. Public repositories have public workflow logs. Use a private copy if you want to keep search activity private.
+Run **Actions → Price watch → Run workflow** once to verify seller coverage. Each check uses one seller-search API call, plus one retailer-targeted fallback search if the first search yields no verifiable offers (except when a provider failure prevents verification). Each Home Depot candidate adds one product API call (at most three per check), for a maximum of five API calls per check or 310 in a 31-day month at twice daily. Other uses of the account and manual runs also consume quota. Use the providers' free plans without enabling paid overages. Public repositories have public workflow logs. Use a private copy if you want to keep search activity private.
 
 The original retailer-link watchlist can still be run locally.
 

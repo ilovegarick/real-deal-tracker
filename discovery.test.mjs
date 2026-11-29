@@ -166,8 +166,56 @@ test('empty fallback preserves alert history without emailing or searching indef
 
 test('malformed search data remains a provider failure rather than an empty result', async () => {
   const credentials = { searchKey: 'search', emailKey: 'email', recipient: 'owner@example.com' };
-  for (const data of [null, [], { organic_results: {} }, { error: 'quota exceeded' }]) {
+  for (const data of [null, [], {}, { organic_results: {} }, { error: 'quota exceeded' }]) {
     await assert.rejects(checkRequest(watch, {}, credentials,
       async () => Response.json(data), () => {}), /could not complete the seller search/);
   }
+});
+
+test('fallback recovers from unusable candidates without retrying old links', async () => {
+  let searches = 0;
+  const checked = [];
+  let emails = 0;
+  const credentials = { searchKey: 'search', emailKey: 'email', recipient: 'owner@example.com' };
+  const state = await checkRequest(watch, {}, credentials, async (url) => {
+    if (url.host === 'serpapi.com') {
+      searches++;
+      return Response.json({ organic_results: [null, ...(
+        searches === 1 ? ['/missing'] : ['/missing', '/deal']
+      ).map(path => ({ link: new URL(path, retailerLink).href, title: 'Mr. Heater F273704' }))] });
+    }
+    if (url.host === 'api.resend.com') {
+      emails++;
+      return Response.json({ id: 'accepted' });
+    }
+    checked.push(url.pathname);
+    if (url.pathname === '/missing') return new Response(null, { status: 404 });
+    return new Response(`<script type="application/ld+json">${JSON.stringify({
+      '@type': 'Product', model: 'F273704', brand: 'Mr. Heater', offers: {
+        '@type': 'Offer', price: '20', priceCurrency: 'USD', availability: 'InStock',
+      },
+    })}</script>`);
+  }, () => {});
+  assert.equal(searches, 2);
+  assert.deepEqual(checked, ['/missing', '/deal']);
+  assert.equal(emails, 1);
+  assert.equal(state.alertedPrice, 2000);
+});
+
+test('failed email delivery leaves previous alert history unchanged', async () => {
+  const previous = { key: JSON.stringify(['mr. heater', 'F273704', 2500, false]), alertedPrice: 2400 };
+  const original = structuredClone(previous);
+  const credentials = { searchKey: 'search', emailKey: 'email', recipient: 'owner@example.com' };
+  await assert.rejects(checkRequest(watch, previous, credentials, async url => {
+    if (url.host === 'serpapi.com') return Response.json({ organic_results: [
+      { link: retailerLink, title: 'Mr. Heater F273704' },
+    ] });
+    if (url.host === 'api.resend.com') return Response.json({ error: 'rejected' });
+    return new Response(`<script type="application/ld+json">${JSON.stringify({
+      '@type': 'Product', model: 'F273704', brand: 'Mr. Heater', offers: {
+        '@type': 'Offer', price: '20', priceCurrency: 'USD', availability: 'InStock',
+      },
+    })}</script>`);
+  }, () => {}), /did not confirm/);
+  assert.deepEqual(previous, original);
 });
