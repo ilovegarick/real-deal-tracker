@@ -52,27 +52,36 @@ export async function checkRequest(text, previous, credentials, request = fetch,
   if (!credentials.searchKey || !credentials.emailKey || !credentials.recipient) {
     throw new Error('Set SERPAPI_API_KEY, RESEND_API_KEY, and ALERT_EMAIL to run hosted checks.');
   }
-  const endpoint = new URL('https://serpapi.com/search.json');
-  endpoint.search = new URLSearchParams({
-    engine: 'google', q: `"${watch.model}" ${watch.brand} buy`, gl: 'us', hl: 'en',
-    api_key: credentials.searchKey,
-  });
-  const data = await providerJson(request, endpoint, 'SerpApi');
-  if (data.error || (data.search_metadata?.status && data.search_metadata.status !== 'Success')) {
-    throw new Error('SerpApi could not complete the seller search.');
-  }
   const candidates = new Map();
-  for (const result of data.organic_results ?? []) {
-    const url = typeof result.link === 'string' ? URL.parse(result.link) : null;
-    if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
-        !retailers.has(url.hostname)) continue;
-    if (!String(result.title).toUpperCase().includes(watch.model)) continue;
-    url.hash = '';
-    url.search = '';
-    const links = candidates.get(url.hostname) ?? new Set();
-    if (links.size >= maxCandidatesPerRetailer) continue;
-    links.add(url.href);
-    candidates.set(url.hostname, links);
+  async function search(query) {
+    const endpoint = new URL('https://serpapi.com/search.json');
+    endpoint.search = new URLSearchParams({
+      engine: 'google', q: query, gl: 'us', hl: 'en', api_key: credentials.searchKey,
+    });
+    const data = await providerJson(request, endpoint, 'SerpApi');
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.error ||
+        (data.search_metadata?.status && data.search_metadata.status !== 'Success') ||
+        (data.organic_results !== undefined && !Array.isArray(data.organic_results))) {
+      throw new Error('SerpApi could not complete the seller search.');
+    }
+    for (const result of data.organic_results ?? []) {
+      const url = typeof result.link === 'string' ? URL.parse(result.link) : null;
+      if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
+          !retailers.has(url.hostname)) continue;
+      if (!String(result.title).toUpperCase().includes(watch.model)) continue;
+      url.hash = '';
+      url.search = '';
+      const links = candidates.get(url.hostname) ?? new Set();
+      if (links.size >= maxCandidatesPerRetailer) continue;
+      links.add(url.href);
+      candidates.set(url.hostname, links);
+    }
+  }
+  await search(`"${watch.model}" ${watch.brand} buy`);
+  if (!candidates.size) {
+    log('No supported candidates in general search; trying a retailer-targeted search.');
+    const sites = [...retailers.keys()].map((host) => `site:${host}`).join(' OR ');
+    await search(`"${watch.model}" ${watch.brand} (${sites})`);
   }
 
   const offers = [];
