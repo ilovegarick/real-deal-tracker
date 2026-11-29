@@ -19,13 +19,15 @@ export function readOffer(html, model, brand) {
   const prices = [];
   function visit(node) {
     if (!node || typeof node !== 'object') return;
-    if ([node.model, node.mpn, node.sku].includes(model) && node['@type'] === 'Product' &&
+    const identifiers = [node.model, node.mpn].filter((value) => value != null);
+    const exactModel = identifiers.length ? identifiers.every((value) => value === model) : node.sku === model;
+    if (exactModel && node['@type'] === 'Product' &&
         matchesBrand(node.brand, brand)) {
       for (const offer of [node.offers].flat()) {
         if (offer?.['@type'] !== 'Offer' || offer.priceCurrency !== 'USD') continue;
         if (!/(?:^|\/)InStock$/.test(offer.availability ?? '')) continue;
         if (offer.itemCondition && !/(?:^|\/)NewCondition$/.test(offer.itemCondition)) continue;
-      if (offer.validForMemberTier != null) continue;
+        if (offer.validForMemberTier != null) continue;
         const price = cents(offer.price);
         if (price !== null) prices.push(price);
       }

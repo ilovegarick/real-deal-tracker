@@ -14,6 +14,11 @@ try {
     emailKey: process.env.RESEND_API_KEY,
     recipient: process.env.ALERT_EMAIL,
     retailerHosts: process.env.RETAILER_HOSTS,
+  }, fetch, (message) => {
+    console.log(message);
+    if (message === 'No supported retailer returned a verifiable offer.') {
+      console.log('::warning::No prices verified. This run cannot determine whether a deal exists. Alert history was preserved.');
+    }
   });
   const temporary = stateFile + '.tmp';
   await writeFile(temporary, JSON.stringify(state, null, 2) + '\n');
