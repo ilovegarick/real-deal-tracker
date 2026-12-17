@@ -2,13 +2,13 @@ import { cents, matchesBrand } from './tracker.mjs';
 
 export class HomeDepotProviderError extends Error {}
 
-function itemId(url) {
+export function homeDepotItemId(url) {
   if (url?.origin !== 'https://www.homedepot.com') return null;
   return /^\/p\/(?:[^/]+\/)?([0-9]+)\/?$/.exec(url.pathname)?.[1] ?? null;
 }
 
 export async function homeDepotPrice(entry, apiKey, request = fetch) {
-  const productId = itemId(entry.url);
+  const productId = homeDepotItemId(entry.url);
   if (!productId) throw new Error('Use a Home Depot product URL with an Internet number.');
   if (!apiKey?.trim()) throw new Error('Set SERPAPI_API_KEY to enable this Home Depot check.');
 
@@ -39,7 +39,7 @@ export async function homeDepotPrice(entry, apiKey, request = fetch) {
     .includes(product?.availability_type);
   const price = cents(product?.price);
   if (String(product?.product_id) !== productId || product?.model_number !== entry.model ||
-      itemId(link) !== productId || !matchesBrand(product?.brand, entry.brand) ||
+      homeDepotItemId(link) !== productId || !matchesBrand(product?.brand, entry.brand) ||
       !available || price === null) {
     throw new Error('Could not verify an available Home Depot price for this exact item.');
   }

@@ -50,3 +50,17 @@ test('schedules the next local 8 a.m. or 6 p.m. check', () => {
   assert.deepEqual(nextCheck(new Date(2026, 10, 21, 8)), new Date(2026, 10, 21, 18));
   assert.deepEqual(nextCheck(new Date(2026, 10, 21, 19)), new Date(2026, 10, 22, 8));
 });
+
+test('rejects conflicting manufacturer identifiers even when the SKU matches', () => {
+  for (const identifiers of [
+    { model: 'OTHER', sku: 'TEST' },
+    { model: 'TEST', mpn: 'OTHER' },
+  ]) {
+    const html = `<script type="application/ld+json">${JSON.stringify({
+      '@type': 'Product', ...identifiers, offers: {
+        '@type': 'Offer', price: '10', priceCurrency: 'USD', availability: 'InStock',
+      },
+    })}</script>`;
+    assert.equal(readOffer(html, 'TEST'), null);
+  }
+});
