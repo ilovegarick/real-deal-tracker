@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { HomeDepotProviderError, homeDepotPrice } from './home-depot.mjs';
+import { HomeDepotProviderError, homeDepotPrice, homeDepotItemId } from './home-depot.mjs';
 import { cents, readOffer } from './tracker.mjs';
 
 const defaultRetailers = new Map([
@@ -52,8 +52,11 @@ export async function checkRequest(text, previous, credentials, request = fetch,
   if (!credentials.searchKey || !credentials.emailKey || !credentials.recipient) {
     throw new Error('Set SERPAPI_API_KEY, RESEND_API_KEY, and ALERT_EMAIL to run hosted checks.');
   }
-  const candidates = new Map();
+  const matchedHosts = new Set();
+  const checked = new Set();
+  const homeDepotIds = new Set();
   async function search(query) {
+    const candidates = new Map();
     const endpoint = new URL('https://serpapi.com/search.json');
     endpoint.search = new URLSearchParams({
       engine: 'google', q: query, gl: 'us', hl: 'en', api_key: credentials.searchKey,
@@ -75,20 +78,26 @@ export async function checkRequest(text, previous, credentials, request = fetch,
       url.search = '';
       const links = candidates.get(url.hostname) ?? new Set();
       if (links.size >= maxCandidatesPerRetailer) continue;
+      if (checked.has(url.href)) continue;
+      // Product lookups share one API budget across both searches and URL aliases.
+      if (url.hostname === 'www.homedepot.com') {
+        const id = homeDepotItemId(url);
+        if (!id || homeDepotIds.has(id) || homeDepotIds.size >= maxCandidatesPerRetailer) continue;
+        homeDepotIds.add(id);
+      }
+      checked.add(url.href);
+      matchedHosts.add(url.hostname);
       links.add(url.href);
       candidates.set(url.hostname, links);
     }
+    return candidates;
   }
-  await search(`"${watch.model}" ${watch.brand} buy`);
   const offers = [];
-  const checked = new Set();
   let providerError;
-  async function verifyCandidates() {
+  async function verifyCandidates(candidates) {
     for (const [host, links] of candidates) {
       const seller = retailers.get(host);
       for (const link of links) {
-        if (checked.has(link)) continue;
-        checked.add(link);
         const url = new URL(link);
         try {
           const price = host === 'www.homedepot.com'
@@ -103,15 +112,14 @@ export async function checkRequest(text, previous, credentials, request = fetch,
       }
     }
   }
-  await verifyCandidates();
+  await verifyCandidates(await search(`"${watch.model}" ${watch.brand} buy`));
   if (!offers.length && !providerError) {
     log('No verified offers in general search; trying a retailer-targeted search.');
     const sites = [...retailers.keys()].map((host) => `site:${host}`).join(' OR ');
-    await search(`"${watch.model}" ${watch.brand} (${sites})`);
-    await verifyCandidates();
+    await verifyCandidates(await search(`"${watch.model}" ${watch.brand} (${sites})`));
   }
 
-  const skipped = [...retailers].filter(([host]) => !candidates.has(host)).map(([, seller]) => seller);
+  const skipped = [...retailers].filter(([host]) => !matchedHosts.has(host)).map(([, seller]) => seller);
   if (skipped.length) log(`No matching search result · ${skipped.join(', ')}`);
   const key = JSON.stringify([watch.brand.toLowerCase(), watch.model, watch.target, watch.inclusive]);
   const state = previous.key === key ? previous : { key, alertedPrice: null };

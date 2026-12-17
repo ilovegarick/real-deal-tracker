@@ -181,7 +181,7 @@ test('fallback recovers from unusable candidates without retrying old links', as
     if (url.host === 'serpapi.com') {
       searches++;
       return Response.json({ organic_results: [null, ...(
-        searches === 1 ? ['/missing'] : ['/missing', '/deal']
+        searches === 1 ? ['/missing', '/old', '/gone', '/overflow'] : ['/missing', '/old', '/gone', '/deal']
       ).map(path => ({ link: new URL(path, retailerLink).href, title: 'Mr. Heater F273704' }))] });
     }
     if (url.host === 'api.resend.com') {
@@ -189,7 +189,7 @@ test('fallback recovers from unusable candidates without retrying old links', as
       return Response.json({ id: 'accepted' });
     }
     checked.push(url.pathname);
-    if (url.pathname === '/missing') return new Response(null, { status: 404 });
+    if (url.pathname !== '/deal') return new Response(null, { status: 404 });
     return new Response(`<script type="application/ld+json">${JSON.stringify({
       '@type': 'Product', model: 'F273704', brand: 'Mr. Heater', offers: {
         '@type': 'Offer', price: '20', priceCurrency: 'USD', availability: 'InStock',
@@ -197,7 +197,7 @@ test('fallback recovers from unusable candidates without retrying old links', as
     })}</script>`);
   }, () => {});
   assert.equal(searches, 2);
-  assert.deepEqual(checked, ['/missing', '/deal']);
+  assert.deepEqual(checked, ['/missing', '/old', '/gone', '/deal']);
   assert.equal(emails, 1);
   assert.equal(state.alertedPrice, 2000);
 });
@@ -218,4 +218,25 @@ test('failed email delivery leaves previous alert history unchanged', async () =
     })}</script>`);
   }, () => {}), /did not confirm/);
   assert.deepEqual(previous, original);
+});
+
+test('Home Depot shares three distinct product lookups across both searches', async () => {
+  const credentials = { searchKey: 'search', emailKey: 'email', recipient: 'owner@example.com' };
+  let searches = 0;
+  const ids = [];
+  const state = await checkRequest(watch, {}, credentials, async (url) => {
+    if (url.searchParams.get('engine') === 'google') {
+      const paths = ++searches === 1
+        ? ['/s/search', '/p/hose/111', '/p/111', '/p/222']
+        : ['/p/111', '/p/333', '/p/444'];
+      return Response.json({ organic_results: paths.map(path => ({
+        link: new URL(path, homeDepotLink).href, title: 'Mr. Heater F273704',
+      })) });
+    }
+    ids.push(url.searchParams.get('product_id'));
+    return Response.json({ product_results: { availability_type: 'Out of Stock' } });
+  }, () => {});
+  assert.equal(searches, 2);
+  assert.deepEqual(ids, ['111', '222', '333']);
+  assert.equal(state.alertedPrice, null);
 });
